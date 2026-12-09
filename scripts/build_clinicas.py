@@ -73,26 +73,47 @@ def is_url(s: str) -> bool:
     return bool(s) and s.lower().startswith(("http://", "https://"))
 
 
+_VAZIOS = {"null", "none", "undefined", "nan"}
+
+
+def texto(value) -> str:
+    """Texto publicável. Nulos e marcadores vazios não viram linha na página."""
+    if value is None or isinstance(value, bool):
+        return ""
+    if isinstance(value, (int, float)):
+        return str(value)
+    text = str(value).strip()
+    if text.lower() in _VAZIOS:
+        return ""
+    return text
+
+
+def textos(values) -> list[str]:
+    return [item for item in (texto(v) for v in (values or [])) if item]
+
+
 def endereco_bloco(u: dict) -> str:
-    parts = [p for p in [u.get("endereco"), u.get("bairro")] if p]
-    cidade = ", ".join([p for p in [u.get("cidade"), u.get("uf")] if p])
-    if u.get("cep"):
-        cidade = f"{cidade} · {u['cep']}" if cidade else u["cep"]
+    parts = [p for p in [texto(u.get("endereco")), texto(u.get("bairro"))] if p]
+    cidade = ", ".join([p for p in [texto(u.get("cidade")), texto(u.get("uf"))] if p])
+    cep = texto(u.get("cep"))
+    if cep:
+        cidade = f"{cidade} · {cep}" if cidade else cep
     lines = parts + ([cidade] if cidade else [])
     return "<br />".join(escape(x) for x in lines)
 
 
 def meta_links(u: dict) -> str:
     bits = []
-    for tel in u.get("telefones") or []:
+    for tel in textos(u.get("telefones")):
         bits.append(
             f'<a href="{escape(tel_href(tel), quote=True)}">{escape(tel)}</a>'
         )
-    for ig in u.get("instagram") or []:
+    for ig in textos(u.get("instagram")):
         bits.append(
             f'<a href="{escape(ig_href(ig), quote=True)}" target="_blank" rel="noopener noreferrer">{escape(ig)}</a>'
         )
-    for site in u.get("sites") or []:
+    for site in textos(u.get("sites")):
+        # "Em construção" e qualquer outro texto que não seja URL ficam de fora.
         if is_url(site):
             label = re.sub(r"^https?://(www\.)?", "", site).rstrip("/")
             bits.append(
@@ -104,23 +125,30 @@ def meta_links(u: dict) -> str:
 def card(u: dict, matriz: bool = False) -> str:
     classes = "clinic-card matriz-card" if matriz else "clinic-card"
     badge = '<span class="badge">Matriz</span>' if matriz else ""
-    rotulo = u.get("numero_rotulo") or ""
-    titulo = escape(u.get("nome") or "")
+    rotulo = texto(u.get("numero_rotulo"))
+    titulo = escape(texto(u.get("nome")))
     local = ""
-    if not matriz and u.get("local") and (u.get("nome") or "").lower().find("local ") >= 0:
-        local = f'<p class="clinic-local">Local {u["local"]}</p>'
-    obs = u.get("obs")
+    if not matriz and u.get("local") and "local " in texto(u.get("nome")).lower():
+        local = f'<p class="clinic-local">Local {escape(str(u["local"]))}</p>'
+    obs = texto(u.get("obs"))
     obs_html = ""
     if obs and obs != "Matriz":
         obs_html = f'<p class="clinic-obs">{escape(obs)}</p>'
-    num_html = "" if matriz else f'<span class="clinic-num">nº {escape(str(rotulo))}</span>'
-    return f"""<article class="{classes}" data-numero="{escape(str(rotulo))}" data-uf="{escape(u.get('uf') or '')}">
-  <header class="clinic-head">{badge}{num_html}<h3>{titulo}</h3></header>
-  {local}
-  <p class="clinic-addr">{endereco_bloco(u)}</p>
-  <p class="clinic-links">{meta_links(u)}</p>
-  {obs_html}
-</article>"""
+    num_html = "" if matriz else f'<span class="clinic-num">nº {escape(rotulo)}</span>'
+    addr = endereco_bloco(u)
+    links = meta_links(u)
+    # Sem endereço ou sem contato, a linha some. Não deixa <p> vazio.
+    addr_line = f'  <p class="clinic-addr">{addr}</p>\n' if addr else ""
+    links_line = f'  <p class="clinic-links">{links}</p>\n' if links else ""
+    return (
+        f'<article class="{classes}" data-numero="{escape(rotulo)}" data-uf="{escape(texto(u.get("uf")))}">\n'
+        f'  <header class="clinic-head">{badge}{num_html}<h3>{titulo}</h3></header>\n'
+        f'  {local}\n'
+        f'{addr_line}'
+        f'{links_line}'
+        f'  {obs_html}\n'
+        '</article>'
+    )
 
 
 def agrupadas(unidades: list) -> OrderedDict:
@@ -143,16 +171,19 @@ def agrupadas(unidades: list) -> OrderedDict:
 def map_points(unidades: list) -> list:
     pts = []
     for u in unidades:
-        if u.get("lat") is None or u.get("lon") is None:
+        lat, lon = u.get("lat"), u.get("lon")
+        if isinstance(lat, bool) or isinstance(lon, bool):
+            continue
+        if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
             continue
         pts.append({
-            "nome": u.get("nome"),
-            "cidade": u.get("cidade"),
-            "uf": u.get("uf"),
-            "lat": u["lat"],
-            "lon": u["lon"],
+            "nome": texto(u.get("nome")),
+            "cidade": texto(u.get("cidade")),
+            "uf": texto(u.get("uf")),
+            "lat": lat,
+            "lon": lon,
             "matriz": bool(u.get("e_matriz")),
-            "rotulo": u.get("numero_rotulo"),
+            "rotulo": texto(u.get("numero_rotulo")),
         })
     return pts
 
